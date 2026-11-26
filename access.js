@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { durationToExpiry } from './public/activation-params.js';
 
 export const scopes = ['daily', 'rituals', 'points', 'practice', 'bellsPalsy'];
 const languages = ['en', 'es', 'uk', 'de', 'fr', 'it', 'tr', 'ko', 'el'];
@@ -118,6 +119,40 @@ export function createAccessService({ auth, db }) {
     });
   }
 
+  // Buyer self-service activation from the /activate page: the server resolves
+  // the offer/duration pair (already validated against the shared activation
+  // list) into the caller-supplied label and scope, derives the idempotency key
+  // from the account and the link so the same link can never stack access, and
+  // answers a repeat activation with the original expiry instead of extending.
+  async function claimActivation({ uid, email, offer, label, scope, duration }) {
+    requireValue(durationToExpiry(duration) !== null, 'Invalid duration');
+    await ensureProfile({ uid, email });
+    const key = 'claim:' + uid + ':' + offer + ':' + duration;
+    const purchaseId = 'web_' + hash('grant', key);
+    const audit = db.collection('Purchases').doc(purchaseId);
+    const answered = (record, replayed) => ({
+      purchaseId,
+      grantId: record.scope === 'full' ? null : 'grant_' + purchaseId,
+      replayed, offer, label, scope, duration,
+      expiresAt: record.expirationDate.toDate().toISOString(),
+    });
+    const prior = await audit.get();
+    if (prior.exists) return answered(prior.data(), true);
+    const expiresAt = durationToExpiry(duration);
+    try {
+      await grant({ uid, scope, expiresAt, productId: label }, key);
+    } catch (error) {
+      // A simultaneous first activation of the same link lands in grant() with a
+      // slightly later expiry; the audit row the winner wrote is the answer.
+      if (!(error instanceof RequestError && error.status === 409)) throw error;
+      const record = (await audit.get()).data();
+      if (!record) throw error;
+      return answered(record, true);
+    }
+    return { purchaseId, grantId: scope === 'full' ? null : 'grant_' + purchaseId,
+      replayed: false, offer, label, scope, duration, expiresAt };
+  }
+
   async function revoke({ uid, scope, grantId }) {
     const ref = userRef(uid);
     if (scope !== 'full') {
@@ -149,5 +184,5 @@ export function createAccessService({ auth, db }) {
     }
   }
 
-  return { register, ensureProfile, grant, revoke, lookup };
+  return { register, ensureProfile, grant, claimActivation, revoke, lookup };
 }

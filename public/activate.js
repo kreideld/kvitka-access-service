@@ -11,6 +11,7 @@ const submit = document.querySelector('#submit');
 const email = document.querySelector('#email');
 const password = document.querySelector('#password');
 const status = document.querySelector('#status');
+const support = document.querySelector('#support');
 const params = parseActivationParams(new URLSearchParams(location.search));
 if (!params) {
   heading.textContent = 'This link is not valid';
@@ -20,6 +21,27 @@ if (!params) {
 } else {
   document.title = params.label + ' | Kvitka Lili';
 }
+// Support contact carries a subject pre-filled with the programme from the
+// link, so a help request arrives already labelled.
+support.href = 'mailto:hello@liliyavorski.com?subject=' + encodeURIComponent(
+  params ? 'Kvitka Lili · ' + params.label + ' activation' : 'Kvitka Lili activation');
+
+// Firebase auth codes get explicit, actionable copy — a weak password, an
+// existing account or wrong credentials must never fall back to a vague line.
+const AUTH_MESSAGES = new Map([
+  ['auth/email-already-in-use', 'An account with this email already exists. Sign in below to activate your access.'],
+  ['auth/weak-password', 'This password is too weak. Use at least 6 characters including an uppercase letter.'],
+  ['auth/password-does-not-meet-requirements', 'This password doesn’t meet the account requirements. Include at least 6 characters with an uppercase letter.'],
+  ['auth/missing-password', 'Enter a password.'],
+  ['auth/invalid-email', 'Enter a valid email address.'],
+  ['auth/invalid-credential', 'Wrong email or password. Check your details, or reset your password.'],
+  ['auth/wrong-password', 'Wrong password. Check your password, or reset it below.'],
+  ['auth/user-not-found', 'No account with this email yet. Create an account first.'],
+  ['auth/user-disabled', 'This account is unavailable. Please contact Kvitka Lili.'],
+  ['auth/too-many-requests', 'Too many attempts. Wait a minute and try again.'],
+  ['auth/network-request-failed', 'Network problem. Check your connection and try again.'],
+  ['auth/operation-not-allowed', 'Email sign-up is temporarily unavailable. Please contact Kvitka Lili.'],
+]);
 
 let signingIn = false;
 function showMode() {
@@ -69,34 +91,48 @@ try {
       const signIn = signingIn ? sdk.signInWithEmailAndPassword : sdk.createUserWithEmailAndPassword;
       const result = await signIn(auth, email.value.trim(), password.value);
       signedIn = true;
-      const response = await fetch('/v1/account/profile', {
+      const response = await fetch('/v1/offers/claim', {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + await result.user.getIdToken() },
+        headers: {
+          Authorization: 'Bearer ' + await result.user.getIdToken(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ offer: params.offer, duration: params.duration }),
       });
       if (!response.ok) {
+        // The form stays visible so a transient failure can simply be retried.
         if (response.status === 403) {
           status.textContent = 'This account is unavailable. Please contact Kvitka Lili.';
-          return;
+        } else if (response.status === 400) {
+          status.textContent = 'This activation link is not valid. Please contact Kvitka Lili.';
+        } else {
+          status.textContent = 'We couldn’t activate your access right now. Try again in a minute, or write to hello@liliyavorski.com.';
         }
-        throw new Error('Profile setup failed');
+        return;
       }
-      heading.textContent = 'Your account is ready';
-      intro.textContent = 'Open the Kvitka Lili app and sign in with the same email address and password.';
+      const claim = await response.json();
+      const until = new Date(claim.expiresAt).toLocaleDateString('en-GB',
+        { day: 'numeric', month: 'long', year: 'numeric' });
+      heading.textContent = 'Your access is active';
+      intro.textContent = claim.label + ' · active until ' + until +
+        ' · Open the Kvitka Lili app and sign in with the same email address and password.';
       form.hidden = toggle.hidden = reset.hidden = true;
       status.textContent = '';
       password.value = '';
     } catch (error) {
-      if (signedIn || error.code === 'auth/email-already-in-use') {
+      const message = AUTH_MESSAGES.get(error.code);
+      if (signedIn) {
+        // The account itself is fine — only the activation request failed.
+        status.textContent = 'We couldn’t activate your access. Try again in a minute, or write to hello@liliyavorski.com.';
+      } else if (error.code === 'auth/email-already-in-use') {
         signingIn = true;
         showMode();
-        status.textContent = signedIn
-          ? 'We couldn’t finish setting up your profile. Sign in again to retry.'
-          : 'If you already have a Kvitka account, sign in or reset your password.';
-      } else if (error.code === 'auth/weak-password') {
-        status.textContent = 'Choose a stronger password and try again.';
+        status.textContent = message;
+      } else if (message) {
+        status.textContent = message;
       } else {
         status.textContent = signingIn
-          ? 'We couldn’t sign you in. Check your email and password and try again.'
+          ? 'We couldn’t sign you in. Check your email and password, or reset your password.'
           : 'We couldn’t create your account. Check your details and try again.';
       }
     } finally {

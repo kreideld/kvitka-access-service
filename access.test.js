@@ -2,12 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { createAccessService } from './access.js';
+import { durationToExpiry } from './public/activation-params.js';
 
 function fixture() {
   const writes = [];
   const records = new Map();
   const db = {
-    collection: (collection) => ({ doc: (id) => ({ path: collection + '/' + id }) }),
+    collection: (collection) => ({ doc: (id) => {
+      const path = collection + '/' + id;
+      return {
+        path,
+        get: async () => ({ exists: records.has(path), data: () => records.get(path) }),
+      };
+    } }),
     runTransaction: (work) => work({
       get: async ({ path }) => ({
         exists: records.has(path),
@@ -91,4 +98,57 @@ test('Full Access mirrors expiry and revoking a programme preserves unrelated gr
   assert.deepEqual(writes[2].data.tabGrants, [keep]);
   await service.revoke({ uid: 'buyer', scope: 'full' });
   assert.equal(writes[3].data['subscription.activeSubscriptionUntil'], null);
+});
+
+test('claimActivation self-serves the link once and replays the original expiry', async () => {
+  const { db, records, writes } = fixture();
+  const service = createAccessService({ db });
+  const buyer = { uid: 'buyer', email: 'buyer@example.com' };
+  const input = { ...buyer, offer: 'neuro', label: 'Neuro', scope: 'bellsPalsy', duration: '3m' };
+  const expected = durationToExpiry('3m');
+  const first = await service.claimActivation(input);
+  assert.equal(first.replayed, false);
+  assert.equal(first.grantId, 'grant_' + first.purchaseId);
+  assert.ok(Math.abs(new Date(first.expiresAt) - new Date(expected)) < 1000);
+  assert.equal(records.get('Users/buyer').deletedAt, null);
+  assert.deepEqual(records.get('Users/buyer').tabGrants, []);
+  const [, update, audit] = writes;
+  assert.equal(audit.data.scope, 'bellsPalsy');
+  assert.ok(audit.data.expirationDate.toDate().toISOString() === first.expiresAt);
+  assert.deepEqual(update.data.tabGrants, FieldValue.arrayUnion({
+    id: first.grantId, scope: 'bellsPalsy', expiresAt: audit.data.expirationDate,
+    createdAt: audit.data.purchaseDate, source: 'web',
+  }));
+  const replay = await service.claimActivation(input);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.expiresAt, first.expiresAt);
+  assert.equal(replay.purchaseId, first.purchaseId);
+  assert.equal(writes.length, 3);
+});
+
+test('claimActivation issues Full Access through the link', async () => {
+  const { db, writes } = fixture();
+  const service = createAccessService({ db });
+  const claim = await service.claimActivation({
+    uid: 'buyer', email: 'buyer@example.com',
+    offer: 'full', label: 'Full Access', scope: 'full', duration: '14d',
+  });
+  assert.equal(claim.replayed, false);
+  assert.equal(claim.grantId, null);
+  const full = writes[1].data;
+  assert.ok(full.activeSubscriptionUntil.isEqual(full['subscription.activeSubscriptionUntil']));
+  assert.equal(full['subscription.hasActiveSubscription'], true);
+  assert.equal('tabGrants' in full, false);
+});
+
+test('claimActivation treats every offer and duration as its own activation', async () => {
+  const { db, writes } = fixture();
+  const service = createAccessService({ db });
+  const buyer = { uid: 'buyer', email: 'buyer@example.com' };
+  const neuro = await service.claimActivation({ ...buyer, offer: 'neuro', label: 'Neuro', scope: 'bellsPalsy', duration: '3m' });
+  const neuro6 = await service.claimActivation({ ...buyer, offer: 'neuro', label: 'Neuro', scope: 'bellsPalsy', duration: '6m' });
+  const women = await service.claimActivation({ ...buyer, offer: 'women', label: 'Women’s Health', scope: 'daily', duration: '6m' });
+  const purchaseIds = [neuro.purchaseId, neuro6.purchaseId, women.purchaseId];
+  assert.equal(new Set(purchaseIds).size, 3);
+  assert.equal(writes.filter((write) => write.data?.scope).length, 3);
 });

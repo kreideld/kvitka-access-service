@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseActivationParams, offers } from './public/activation-params.js';
+import { durationToExpiry, offers, parseActivationParams } from './public/activation-params.js';
 
 const parse = (search) => parseActivationParams(new URLSearchParams(search));
 const durationLabels = { '3m': '3 months', '6m': '6 months', '14d': '14 days' };
@@ -42,4 +42,35 @@ test('Missing, unknown or mismatched parameters are rejected', () => {
   assert.equal(parse('offer=women&duration=year'), null);
   assert.equal(parse('offer=WOMEN&duration=6m'), null);
   assert.equal(parse('offer=women&duration=6M'), null);
+});
+
+test('Every offer resolves to the documented app scope', () => {
+  const expected = {
+    women: 'daily',
+    swelling: 'rituals',
+    'face-body-posture': 'practice',
+    neuro: 'bellsPalsy',
+    full: 'full',
+  };
+  for (const [offer, scope] of Object.entries(expected)) {
+    assert.equal(offers.get(offer).scope, scope);
+  }
+});
+
+test('Day durations add exact days and preserve the UTC time of day', () => {
+  assert.equal(durationToExpiry('14d', new Date('2027-03-01T12:34:56.789Z')), '2027-03-15T12:34:56.789Z');
+});
+
+test('Month durations are calendar months that clamp to short-month ends', () => {
+  assert.equal(durationToExpiry('3m', new Date('2026-11-27T10:00:00.000Z')), '2027-02-27T10:00:00.000Z');
+  assert.equal(durationToExpiry('6m', new Date('2026-08-31T00:00:00.000Z')), '2027-02-28T00:00:00.000Z');
+  assert.equal(durationToExpiry('3m', new Date('2027-01-31T23:59:59.999Z')), '2027-04-30T23:59:59.999Z');
+  assert.equal(durationToExpiry('6m', new Date('2027-11-30T23:59:59.999Z')), '2028-05-30T23:59:59.999Z');
+});
+
+test('Unknown durations produce no expiry', () => {
+  assert.equal(durationToExpiry('1y'), null);
+  assert.equal(durationToExpiry('3M'), null);
+  assert.equal(durationToExpiry(''), null);
+  assert.equal(durationToExpiry(undefined), null);
 });

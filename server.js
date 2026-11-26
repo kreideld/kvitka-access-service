@@ -7,6 +7,7 @@ import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createAccessService, RequestError } from './access.js';
+import { offers, parseActivationParams } from './public/activation-params.js';
 
 const { FIREBASE_PROJECT_ID, SERVICE_TOKEN, HOST = '127.0.0.1', PORT = '8080' } = process.env;
 if (!FIREBASE_PROJECT_ID || !SERVICE_TOKEN || !/^[a-f0-9]{64}$/.test(SERVICE_TOKEN)) {
@@ -23,19 +24,11 @@ if (process.env.GOOGLE_APPLICATION_CREDENTIALS && !isAbsolute(process.env.GOOGLE
 const app = initializeApp({ projectId: FIREBASE_PROJECT_ID, credential: applicationDefault() });
 const auth = getAuth(app);
 const service = createAccessService({ auth, db: getFirestore(app) });
-const offers = new Map([
-  ['women', ['Women’s Health', 'daily']],
-  ['swelling', ['Swelling & Body Balance', 'rituals']],
-  ['face-body-posture', ['Face · Body · Posture', 'practice']],
-  ['neuro', ['Neuro', 'bellsPalsy']],
-  ['full', ['Full Access', 'full']],
-]);
 
 async function grantOffer({ offer, uid, expiresAt }, key) {
   const selected = offers.get(offer);
   if (!selected) throw new RequestError(400, 'Unknown offer');
-  const [productId, scope] = selected;
-  return service.grant({ uid, scope, expiresAt, productId }, key);
+  return service.grant({ uid, scope: selected.scope, expiresAt, productId: selected.label }, key);
 }
 
 const routes = new Map([
@@ -59,6 +52,48 @@ const invalidTokenCodes = new Set([
   'auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found',
 ]);
 
+// Buyer routes trust a freshly verified Firebase ID token instead of the
+// service bearer token; only email/password sessions may activate access.
+async function verifyBuyer(req) {
+  const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+  if (!token) throw new RequestError(401, 'Sign-in required');
+  let identity;
+  try {
+    identity = await auth.verifyIdToken(token, true);
+  } catch (error) {
+    if (invalidTokenCodes.has(error.code)) throw new RequestError(401, 'Sign in again');
+    throw error;
+  }
+  if (!identity.email || identity.firebase.sign_in_provider !== 'password') {
+    throw new RequestError(403, 'Email and password sign-in required');
+  }
+  return identity;
+}
+
+async function readJsonBody(req, res) {
+  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+    throw new RequestError(415, 'Use application/json');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 8192) {
+      res.setHeader('Connection', 'close');
+      throw new RequestError(413, 'Request too large');
+    }
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString());
+  } catch {
+    throw new RequestError(400, 'Invalid JSON');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RequestError(400, 'Expected a JSON object');
+  return body;
+}
+
 const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
   const send = (status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -80,19 +115,23 @@ const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
       return res.end(content);
     }
     if (req.method === 'POST' && url.pathname === '/v1/account/profile') {
-      const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
-      if (!token) throw new RequestError(401, 'Sign-in required');
-      let identity;
-      try {
-        identity = await auth.verifyIdToken(token, true);
-      } catch (error) {
-        if (invalidTokenCodes.has(error.code)) throw new RequestError(401, 'Sign in again');
-        throw error;
-      }
-      if (!identity.email || identity.firebase.sign_in_provider !== 'password') {
-        throw new RequestError(403, 'Email and password sign-in required');
-      }
+      const identity = await verifyBuyer(req);
       return send(200, await service.ensureProfile({ uid: identity.uid, email: identity.email }));
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/offers/claim') {
+      const identity = await verifyBuyer(req);
+      const body = await readJsonBody(req, res);
+      const parsed = parseActivationParams(new URLSearchParams({
+        offer: typeof body.offer === 'string' ? body.offer : '',
+        duration: typeof body.duration === 'string' ? body.duration : '',
+      }));
+      if (!parsed) throw new RequestError(400, 'Unknown activation link');
+      const selected = offers.get(parsed.offer);
+      return send(200, await service.claimActivation({
+        uid: identity.uid, email: identity.email,
+        offer: parsed.offer, duration: parsed.duration,
+        label: selected.label, scope: selected.scope,
+      }));
     }
     if (!timingSafeEqual(expected, digest(req.headers.authorization ?? ''))) {
       throw new RequestError(401, 'Unauthorized');
@@ -107,23 +146,7 @@ const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
     if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
       throw new RequestError(415, 'Use application/json');
     }
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-      size += chunk.length;
-      if (size > 8192) {
-        res.setHeader('Connection', 'close');
-        throw new RequestError(413, 'Request too large');
-      }
-      chunks.push(chunk);
-    }
-    let body;
-    try {
-      body = JSON.parse(Buffer.concat(chunks).toString());
-    } catch {
-      throw new RequestError(400, 'Invalid JSON');
-    }
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RequestError(400, 'Expected a JSON object');
+    const body = await readJsonBody(req, res);
     send(200, await handler(body, key));
   } catch (error) {
     if (error instanceof RequestError) return send(error.status, { error: error.message });

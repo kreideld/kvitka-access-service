@@ -15,5 +15,7 @@ button.text { color: #523a64; background: transparent; text-decoration: underlin
 :focus-visible { outline: 3px solid #765592; outline-offset: 3px; }
 .actions { margin-bottom: 0; }
 #status:empty { display: none; }
+.support { margin-bottom: 0; font-size: .9rem; color: #6b5d77; }
+.support a { color: #523a64; }
 
 [hidden] { display: none !important; }
