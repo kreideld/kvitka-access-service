@@ -47,7 +47,7 @@ Use a stable order-line or billing-event identifier for each grant and reuse the
 
 ## Verification
 
-Run `npm test` for local contract tests. For a live integration check, use a test Firebase project or the Auth and Firestore emulators. Set both `FIREBASE_AUTH_EMULATOR_HOST` and `FIRESTORE_EMULATOR_HOST` before running against emulators. Test registration, a Neuro grant, Full Access and revocation, then verify the signed-in mobile app reads the test profile as expected.
+Run `npm test` for local contract tests. For a live integration check, use a test Firebase project or the Auth and Firestore emulators. Set both `FIREBASE_AUTH_EMULATOR_HOST` and `FIRESTORE_EMULATOR_HOST` before running against emulators. Test registration, a Neuro grant, Full Access and revocation, then verify the signed-in mobile app reads the test profile as expected. For the buyer page, open a valid link such as `/activate?offer=neuro&duration=3m`, which shows the sign-in form, and a mismatched one such as `/activate?offer=full&duration=3m`, which shows an invalid-link message instead.
 
 ## Buyer sign-in and registration
 
@@ -59,14 +59,22 @@ test project, replace the public Firebase configuration in `public/activate.js` 
 
 | Programme | Page path |
 | --- | --- |
-| Women’s Health | `/activate?offer=women` |
-| Swelling & Body Balance | `/activate?offer=swelling` |
-| Face · Body · Posture | `/activate?offer=face-body-posture` |
-| Neuro | `/activate?offer=neuro` |
-| Full Access | `/activate?offer=full` |
+| Women’s Health | `/activate?offer=women&duration=3m` (or `duration=6m`) |
+| Swelling & Body Balance | `/activate?offer=swelling&duration=3m` (or `duration=6m`) |
+| Face · Body · Posture | `/activate?offer=face-body-posture&duration=3m` (or `duration=6m`) |
+| Neuro | `/activate?offer=neuro&duration=3m` (or `duration=6m`) |
+| Full Access | `/activate?offer=full&duration=14d` (or `duration=6m`) |
+
+Both query parameters are required and validated by the page. `offer` must be one of the
+five exact lowercase offer IDs. `duration` must be `3m`, `6m` or `14d` and must be allowed
+for that offer — 3 or 6 months for the four programmes, 14 days or 6 months for Full Access.
+Any missing, unknown or mismatched combination shows an invalid-link message instead of the
+sign-in form.
 
 After sign-in, the browser sends the Firebase ID token to `POST /v1/account/profile`.
 The server verifies it and creates a canonical, inert profile when one is missing.
-Existing profiles are preserved. The offer parameter only labels the page. Paid access
-requires a separate authorised grant from your server using the private grant API.
-Never put the service bearer token in the buyer URL or browser code.
+Existing profiles are preserved. The offer and duration parameters only label the page —
+neither one grants access. Paid access requires a separate authorised grant from your
+server using the private grant API, whose `expiresAt` your server computes for the
+purchased duration (14 days, 3 months or 6 months). Never put the service bearer token
+in the buyer URL or browser code.

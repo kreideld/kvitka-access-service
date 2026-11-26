@@ -1,5 +1,6 @@
 node_modules/
 .mimosa/
+.zcode/
 .env.local
 # Service-account keys must never be committed
 service-account*.json

@@ -1,3 +1,5 @@
+import { parseActivationParams } from './activation-params.js';
+
 const version = '12.5.0';
 const cdn = 'https://www.gstatic.com/firebasejs/' + version;
 const form = document.querySelector('#account');
@@ -9,22 +11,22 @@ const submit = document.querySelector('#submit');
 const email = document.querySelector('#email');
 const password = document.querySelector('#password');
 const status = document.querySelector('#status');
-const offers = new Map([
-  ['women', 'Women’s Health'],
-  ['swelling', 'Swelling & Body Balance'],
-  ['face-body-posture', 'Face · Body · Posture'],
-  ['neuro', 'Neuro'],
-  ['full', 'Full Access'],
-]);
-const offer = offers.get(new URLSearchParams(location.search).get('offer'));
-if (offer) document.title = offer + ' | Kvitka Lili';
+const params = parseActivationParams(new URLSearchParams(location.search));
+if (!params) {
+  heading.textContent = 'This link is not valid';
+  intro.textContent = 'Use the activation link from your checkout email.';
+  form.hidden = toggle.hidden = true;
+  status.textContent = '';
+} else {
+  document.title = params.label + ' | Kvitka Lili';
+}
 
 let signingIn = false;
 function showMode() {
+  if (!params) return;
   heading.textContent = signingIn ? 'Sign in to Kvitka Lili' : 'Create your account';
-  intro.textContent = offer
-    ? offer + ' · Use the email address you entered at checkout.'
-    : 'Use the email address you entered at checkout.';
+  intro.textContent = params.label + ' · ' + params.durationLabel +
+    ' · Use the email address you entered at checkout.';
   submit.textContent = signingIn ? 'Sign in' : 'Create account';
   toggle.textContent = signingIn ? 'New to Kvitka Lili? Create an account' : 'Already have an account? Sign in';
   password.autocomplete = signingIn ? 'current-password' : 'new-password';
@@ -121,5 +123,8 @@ try {
     }
   });
 } catch {
-  status.textContent = 'We couldn’t connect to Kvitka. Reload the page to try again.';
+  // Invalid links skip the Firebase flow; only a valid page should show a connect error.
+  status.textContent = params
+    ? 'We couldn’t connect to Kvitka. Reload the page to try again.'
+    : '';
 }

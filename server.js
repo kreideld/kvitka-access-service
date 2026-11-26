@@ -51,6 +51,7 @@ const expected = digest('Bearer ' + SERVICE_TOKEN);
 const publicFiles = new Map([
   ['/activate', ['activate.html', 'text/html']],
   ['/activate.js', ['activate.js', 'text/javascript']],
+  ['/activation-params.js', ['activation-params.js', 'text/javascript']],
   ['/activate.css', ['activate.css', 'text/css']],
 ]);
 const invalidTokenCodes = new Set([
