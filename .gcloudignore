@@ -1,0 +1,19 @@
+# Secrets and local state must never reach the Cloud Build upload.
+# gcloud applies this file exclusively (it ignores .gitignore), so every
+# gitignored secret must be repeated here by name.
+.git/
+node_modules/
+.env
+.env.local
+.env*.local
+service-account.json
+service-account*.json
+*firebase-adminsdk*.json
+worker/.dev.vars
+worker/.dev.vars.*
+.wrangler/
+worker/.wrangler/
+.zcode/
+.mimosa/
+*.tmp.mjs
+*.log

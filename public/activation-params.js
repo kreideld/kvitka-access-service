@@ -3,14 +3,15 @@ export const offers = new Map([
   ['swelling', { label: 'Swelling & Body Balance', scope: 'rituals', durations: ['3m', '6m'] }],
   ['face-body-posture', { label: 'Face · Body · Posture', scope: 'practice', durations: ['3m', '6m'] }],
   ['neuro', { label: 'Neuro', scope: 'bellsPalsy', durations: ['3m', '6m'] }],
-  ['full', { label: 'Full Access', scope: 'full', durations: ['14d', '6m'] }],
+  ['full', { label: 'Full Access', scope: 'full', durations: ['14d', '1m', '6m'] }],
 ]);
 const durationLabels = new Map([
   ['3m', '3 months'],
   ['6m', '6 months'],
   ['14d', '14 days'],
+  ['1m', '1 month'],
 ]);
-const durationMonths = new Map([['3m', 3], ['6m', 6]]);
+const durationMonths = new Map([['3m', 3], ['6m', 6], ['1m', 1]]);
 
 // Expiry for a purchased duration, counted from the activation moment. Months
 // are calendar months clamped to the end of short months (30 Nov + 3m → 28 Feb).

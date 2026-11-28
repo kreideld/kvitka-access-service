@@ -1,0 +1,5 @@
+# Copy to worker/.dev.vars for `wrangler dev` (never commit it).
+FIREBASE_PROJECT_ID=kvitka-app
+SERVICE_TOKEN=replace-with-64-lowercase-hex
+# Must stay on ONE dotenv line: jq -c . service-account.json
+FIREBASE_SERVICE_ACCOUNT={"type":"service_account","project_id":"kvitka-app",...}

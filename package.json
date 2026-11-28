@@ -3,7 +3,19 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
-  "scripts": { "start": "node --env-file-if-exists=.env.local server.js", "test": "node --test" },
-  "dependencies": { "firebase-admin": "^13.0.0" }
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env.local server.js",
+    "test": "node --test",
+    "dev:worker": "wrangler dev -c worker/wrangler.toml",
+    "deploy": "wrangler deploy -c worker/wrangler.toml"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.0"
+  }
 }

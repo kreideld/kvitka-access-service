@@ -114,6 +114,11 @@ const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
       });
       return res.end(content);
     }
+    if (req.method === 'GET' && url.pathname === '/v1/offers/claim') {
+      // Availability probe: the checkout page expects 2xx once the origin is
+      // set — keep the local integration contract identical to the Worker's.
+      return send(200, { ok: true, service: 'kvitka-access' });
+    }
     if (req.method === 'POST' && url.pathname === '/v1/account/profile') {
       const identity = await verifyBuyer(req);
       return send(200, await service.ensureProfile({ uid: identity.uid, email: identity.email }));
@@ -150,7 +155,7 @@ const server = createServer({ requestTimeout: 15000 }, async (req, res) => {
     send(200, await handler(body, key));
   } catch (error) {
     if (error instanceof RequestError) return send(error.status, { error: error.message });
-    if (['auth/invalid-email', 'auth/invalid-password', 'auth/invalid-display-name'].includes(error.code)) {
+    if (['auth/invalid-email', 'auth/invalid-password', 'auth/invalid-display-name', 'auth/weak-password'].includes(error.code)) {
       return send(400, { error: 'Firebase rejected the account details' });
     }
     console.error('Request failed', error.code ?? error.name);

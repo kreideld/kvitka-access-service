@@ -5,4 +5,6 @@ node_modules/
 # Service-account keys must never be committed
 service-account*.json
 *-firebase-adminsdk*.json
+worker/.dev.vars
+.wrangler/
 .DS_Store

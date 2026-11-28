@@ -1,0 +1,13 @@
+name = "kvitka-access"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Production Firebase project for deploys; `wrangler dev` overrides it (and the
+# secrets) from worker/.dev.vars.
+FIREBASE_PROJECT_ID = "kvitka-app"
+
+# Workers Logs: without this the 500 path logs only the error name, which is
+# undebuggable in production. Free plan includes a daily log allowance.
+[observability]
+enabled = true

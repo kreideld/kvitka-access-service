@@ -105,12 +105,22 @@ export function createAccessService({ auth, db }) {
       if (user.get('deletedAt') != null) throw new RequestError(409, 'Account blocked');
       const now = Timestamp.now();
       requireValue(date.getTime() > now.toMillis(), 'Expiry must be in the future');
-      tx.update(ref, scope === 'full' ? subscriptionUpdate(expiry) : {
-        tabGrants: FieldValue.arrayUnion({
-          id: grantId, scope, expiresAt: expiry, source: 'web', createdAt: now,
-        }),
-        'metadata.updatedAt': FieldValue.serverTimestamp(),
-      });
+      if (scope === 'full') {
+        // An earlier-dated grant must never shorten an active subscription:
+        // keep the later of the current and requested expiries. Tab grants
+        // are independent entries, so this single field is the only way a
+        // grant can overwrite existing access.
+        const current = user.get('activeSubscriptionUntil');
+        const effective = current && current.toMillis() > expiry.toMillis() ? current : expiry;
+        tx.update(ref, subscriptionUpdate(effective));
+      } else {
+        tx.update(ref, {
+          tabGrants: FieldValue.arrayUnion({
+            id: grantId, scope, expiresAt: expiry, source: 'web', createdAt: now,
+          }),
+          'metadata.updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
       tx.create(audit, {
         uid: ref, source: 'web', scope, productId, purchaseDate: now, expirationDate: expiry,
         transactionId: '', amount: '', rawData: '', createdAt: FieldValue.serverTimestamp(),
@@ -123,21 +133,33 @@ export function createAccessService({ auth, db }) {
   // the offer/duration pair (already validated against the shared activation
   // list) into the caller-supplied label and scope, derives the idempotency key
   // from the account and the link so the same link can never stack access, and
-  // answers a repeat activation with the original expiry instead of extending.
+  // answers a repeat activation of the same link without writing again.
   async function claimActivation({ uid, email, offer, label, scope, duration }) {
     requireValue(durationToExpiry(duration) !== null, 'Invalid duration');
     await ensureProfile({ uid, email });
     const key = 'claim:' + uid + ':' + offer + ':' + duration;
     const purchaseId = 'web_' + hash('grant', key);
     const audit = db.collection('Purchases').doc(purchaseId);
-    const answered = (record, replayed) => ({
+    // Full Access answers with the strongest expiry across the buyer's claims:
+    // an earlier-dated link must never make the page show less access than the
+    // account actually holds. Programme grants are independent tabGrants
+    // entries, so the link's own expiry is their answer.
+    const answerExpiry = async (purchased) => {
+      const base = purchased instanceof Timestamp ? purchased : Timestamp.fromDate(new Date(purchased));
+      if (scope !== 'full') return base;
+      const current = (await db.collection('Users').doc(uid).get()).get('activeSubscriptionUntil');
+      return current && current.toMillis() > base.toMillis() ? current : base;
+    };
+    const answered = (record, replayed, expiry) => ({
       purchaseId,
       grantId: record.scope === 'full' ? null : 'grant_' + purchaseId,
       replayed, offer, label, scope, duration,
-      expiresAt: record.expirationDate.toDate().toISOString(),
+      expiresAt: expiry.toDate().toISOString(),
     });
     const prior = await audit.get();
-    if (prior.exists) return answered(prior.data(), true);
+    if (prior.exists) {
+      return answered(prior.data(), true, await answerExpiry(prior.data().expirationDate));
+    }
     const expiresAt = durationToExpiry(duration);
     try {
       await grant({ uid, scope, expiresAt, productId: label }, key);
@@ -147,10 +169,9 @@ export function createAccessService({ auth, db }) {
       if (!(error instanceof RequestError && error.status === 409)) throw error;
       const record = (await audit.get()).data();
       if (!record) throw error;
-      return answered(record, true);
+      return answered(record, true, await answerExpiry(record.expirationDate));
     }
-    return { purchaseId, grantId: scope === 'full' ? null : 'grant_' + purchaseId,
-      replayed: false, offer, label, scope, duration, expiresAt };
+    return answered({ scope }, false, await answerExpiry(expiresAt));
   }
 
   async function revoke({ uid, scope, grantId }) {
@@ -159,19 +180,24 @@ export function createAccessService({ auth, db }) {
       requireValue(scopes.includes(scope), 'Invalid scope');
       requireValue(typeof grantId === 'string' && !!grantId && grantId.length <= 256, 'Invalid grantId');
     }
+    let revoked = false;
     await db.runTransaction(async (tx) => {
       const user = await tx.get(ref);
       if (!user.exists) throw new RequestError(404, 'User profile not found');
       if (scope === 'full') {
+        revoked = user.get('activeSubscriptionUntil') != null;
         tx.update(ref, subscriptionUpdate(null));
         return;
       }
       const grants = user.get('tabGrants') ?? [];
       const remaining = grants.filter((entry) => entry?.id !== grantId || entry.scope !== scope);
       if (remaining.length === grants.length) return;
+      revoked = true;
       tx.update(ref, { tabGrants: remaining, 'metadata.updatedAt': FieldValue.serverTimestamp() });
     });
-    return { uid };
+    // revoked tells the caller whether anything actually changed — a repeat
+    // revoke or an unknown grantId is no longer indistinguishable from success.
+    return { uid, revoked };
   }
 
   async function lookup({ email }) {
